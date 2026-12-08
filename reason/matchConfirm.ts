@@ -1,0 +1,257 @@
+import { canonicalJson, contentDigest } from "../contracts/canonical.ts";
+import { isCommitment } from "./commitments.ts";
+
+export const CONFIRM_COMPARATORS = ["exact", "numeric_tolerance", "time_window", "normalized_text", "hash_equal", "set_equal"] as const;
+
+export type ConfirmComparator = (typeof CONFIRM_COMPARATORS)[number];
+
+export const CONFIRM_FORMS = ["money", "currency", "utc", "text", "date", "decimal", "digest", "party"] as const;
+
+export type ConfirmForm = (typeof CONFIRM_FORMS)[number];
+
+export interface FieldRule {
+  path: string;
+  required: boolean;
+  comparator: ConfirmComparator;
+  tolerance: number;
+  form?: ConfirmForm;
+  /** A list field. Each element is an object with these fields, or a value in `form` when absent. */
+  items?: FieldRule[];
+  list?: boolean;
+}
+
+/** One written form per value, so the same meaning signs the same bytes. */
+export function inForm(value: unknown, form: ConfirmForm): boolean {
+  if (typeof value !== "string") return false;
+  if (form === "money") return /^\d+\.\d{2}$/.test(value) && !/^0\d/.test(value);
+  if (form === "currency") return /^[A-Z]{3}$/.test(value);
+  if (form === "utc") return /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value) && new Date(value).toISOString() === value;
+  if (form === "date") return /^\d{4}-\d{2}-\d{2}$/.test(value) && new Date(`${value}T00:00:00.000Z`).toISOString().slice(0, 10) === value;
+  if (form === "decimal") return /^(0|[1-9]\d*)(\.\d*[1-9])?$/.test(value);
+  if (form === "digest") return /^sha256:[0-9a-f]{64}$/.test(value);
+  if (form === "party") return /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value) && value.length <= 63;
+  return value.length > 0 && value === value.normalize("NFC").trim();
+}
+
+export function isListField(field: FieldRule): boolean {
+  return field.list === true || field.items !== undefined;
+}
+
+/** A list value is in form when every element fits the item fields, or the list's own form. */
+export function listInForm(value: unknown, field: FieldRule): boolean {
+  if (!Array.isArray(value)) return false;
+  if (field.required && value.length === 0) return false;
+  return value.every((element) => {
+    if (!field.items) return field.form === undefined || inForm(element, field.form);
+    if (element === null || typeof element !== "object" || Array.isArray(element)) return false;
+    const row = element as Record<string, unknown>;
+    const listed = new Set(field.items.map((item) => item.path));
+    if (Object.keys(row).some((key) => !listed.has(key))) return false;
+    return field.items.every((item) => {
+      const entry = row[item.path];
+      if (entry === null || entry === undefined) return !item.required;
+      return item.form === undefined || inForm(entry, item.form);
+    });
+  });
+}
+
+export interface MatchProfile {
+  id: string;
+  version: string;
+  dealType: string;
+  fields: FieldRule[];
+  label?: string;
+  description?: string;
+  sides?: { side_a: string; side_b: string };
+}
+
+export interface ConfirmClaim {
+  id: string;
+  party: string;
+  counterparty: string;
+  role: "side_a" | "side_b";
+  contentMode: "full" | "committed";
+  content: Record<string, unknown>;
+  contentHash: string;
+  supersedes: string | null;
+  position: number;
+}
+
+export interface FieldDiff {
+  path: string;
+  valueA: unknown;
+  valueB: unknown;
+  rule: string;
+  reason: "missing" | "differs" | "out_of_tolerance";
+}
+
+export interface PassedField {
+  path: string;
+  valueA: unknown;
+  valueB: unknown;
+}
+
+export type ConfirmFold =
+  | { state: "none"; late: false; diffs: [] }
+  | { state: "awaiting_counterparty" | "unconfirmed"; late: boolean; claim: ConfirmClaim; diffs: [] }
+  | {
+      state: "agreed" | "break" | "unconfirmed_with_break";
+      late: boolean;
+      claimA: ConfirmClaim;
+      claimB: ConfirmClaim;
+      diffs: FieldDiff[];
+      passed: PassedField[];
+      projectionHash: string;
+      sharedHash: string | null;
+    };
+
+/** Field match for one instruction. No clock, no model, no network. */
+export function foldConfirm(claims: readonly ConfirmClaim[], profile: MatchProfile, windowPosition: number | null): ConfirmFold {
+  const current = latestByParty(claims);
+  const late = windowPosition !== null && current.some((claim) => claim.position > windowPosition);
+  const windowApplies = windowPosition !== null && !late;
+  if (current.length === 0) {
+    return { state: "none", late: false, diffs: [] };
+  }
+  if (current.length === 1) {
+    const claim = current[0] as ConfirmClaim;
+    return { state: windowApplies ? "unconfirmed" : "awaiting_counterparty", late, claim, diffs: [] };
+  }
+  const claimA = current.find((claim) => claim.role === "side_a") ?? current[0];
+  const claimB = current.find((claim) => claim !== claimA) ?? current[1];
+  if (!claimA || !claimB) {
+    return { state: "none", late: false, diffs: [] };
+  }
+  const compared = compareClaims(claimA, claimB, profile);
+  const sharedHash = claimA.contentHash === claimB.contentHash ? claimA.contentHash : null;
+  if (compared.diffs.length === 0) {
+    return {
+      state: "agreed",
+      late,
+      claimA,
+      claimB,
+      diffs: [],
+      passed: compared.passed,
+      projectionHash: projectionHash(profile, compared.passed),
+      sharedHash,
+    };
+  }
+  return {
+    state: windowApplies ? "unconfirmed_with_break" : "break",
+    late,
+    claimA,
+    claimB,
+    diffs: compared.diffs,
+    passed: compared.passed,
+    projectionHash: projectionHash(profile, compared.passed),
+    sharedHash,
+  };
+}
+
+export function commitmentMatches(stored: string, salt: string, value: unknown): boolean {
+  return contentDigest({ salt, value }) === stored;
+}
+
+function latestByParty(claims: readonly ConfirmClaim[]): ConfirmClaim[] {
+  const byParty = new Map<string, ConfirmClaim>();
+  for (const claim of [...claims].sort((left, right) => left.position - right.position)) {
+    byParty.set(claim.party, claim);
+  }
+  return [...byParty.values()];
+}
+
+function compareClaims(claimA: ConfirmClaim, claimB: ConfirmClaim, profile: MatchProfile): { diffs: FieldDiff[]; passed: PassedField[] } {
+  const diffs: FieldDiff[] = [];
+  const passed: PassedField[] = [];
+  const committed = claimA.contentMode === "committed" || claimB.contentMode === "committed";
+  for (const field of profile.fields) {
+    const left = readPath(claimA.content, field.path);
+    const right = readPath(claimB.content, field.path);
+    const rule = fieldRule(field);
+    if (!left.present && !right.present) {
+      if (field.required) {
+        diffs.push({ path: field.path, valueA: null, valueB: null, rule, reason: "missing" });
+      }
+      continue;
+    }
+    if (!left.present || !right.present) {
+      diffs.push({ path: field.path, valueA: left.value, valueB: right.value, rule, reason: "missing" });
+      continue;
+    }
+    const reason = fieldFails(left.value, right.value, field, committed);
+    if (reason) {
+      diffs.push({ path: field.path, valueA: left.value, valueB: right.value, rule, reason });
+      continue;
+    }
+    passed.push({ path: field.path, valueA: left.value, valueB: right.value });
+  }
+  return { diffs, passed };
+}
+
+function fieldFails(left: unknown, right: unknown, field: FieldRule, committed: boolean): FieldDiff["reason"] | null {
+  if (committed || field.comparator === "hash_equal" || isCommitment(left) || isCommitment(right)) {
+    return left === right ? null : "differs";
+  }
+  if (field.comparator === "exact") {
+    return canonicalJson(left) === canonicalJson(right) ? null : "differs";
+  }
+  if (field.comparator === "set_equal") {
+    return sortedList(left) === sortedList(right) ? null : "differs";
+  }
+  if (field.comparator === "normalized_text") {
+    return normalizeText(left) === normalizeText(right) ? null : "differs";
+  }
+  if (field.comparator === "numeric_tolerance") {
+    const a = minorUnits(left);
+    const b = minorUnits(right);
+    if (a === null || b === null) return "differs";
+    return Math.abs(a - b) <= field.tolerance ? null : "out_of_tolerance";
+  }
+  const a = typeof left === "string" ? Date.parse(left) : Number.NaN;
+  const b = typeof right === "string" ? Date.parse(right) : Number.NaN;
+  if (Number.isNaN(a) || Number.isNaN(b)) return "differs";
+  return Math.abs(a - b) <= field.tolerance ? null : "out_of_tolerance";
+}
+
+function projectionHash(profile: MatchProfile, passed: readonly PassedField[]): string {
+  return contentDigest({
+    dealType: profile.dealType,
+    version: profile.version,
+    fields: passed.map((field) => ({ path: field.path, valueA: field.valueA, valueB: field.valueB })),
+  });
+}
+
+function fieldRule(field: FieldRule): string {
+  if (field.comparator === "numeric_tolerance" || field.comparator === "time_window") {
+    return `${field.comparator}:${field.tolerance}`;
+  }
+  return field.comparator;
+}
+
+function readPath(content: Record<string, unknown>, path: string): { present: boolean; value: unknown } {
+  let current: unknown = content;
+  for (const part of path.split(".")) {
+    if (current === null || typeof current !== "object" || Array.isArray(current) || !Object.hasOwn(current, part)) {
+      return { present: false, value: null };
+    }
+    current = (current as Record<string, unknown>)[part];
+  }
+  if (current === null || current === undefined) return { present: false, value: null };
+  return { present: true, value: current };
+}
+
+function sortedList(value: unknown): string | null {
+  if (!Array.isArray(value)) return null;
+  return canonicalJson(value.map((entry) => canonicalJson(entry)).sort());
+}
+
+function normalizeText(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  return value.normalize("NFC").trim().toLocaleLowerCase();
+}
+
+function minorUnits(value: unknown): number | null {
+  if (typeof value !== "string" || !/^\d+\.\d{2}$/.test(value)) return null;
+  const [whole, fraction] = value.split(".");
+  return Number(whole) * 100 + Number(fraction);
+}

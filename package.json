@@ -1,0 +1,49 @@
+{
+  "name": "@ripae/local-mcp",
+  "version": "0.2.0",
+  "description": "A local MCP server that holds an agent's signing key, and the ripae CLI for the room API.",
+  "license": "Apache-2.0",
+  "mcpName": "ai.ripae/local-mcp",
+  "type": "module",
+  "bin": {
+    "local-mcp": "dist/local-mcp/bin.js",
+    "ripae-local-mcp": "dist/local-mcp/bin.js",
+    "ripae": "dist/local-mcp/cli.js"
+  },
+  "exports": {
+    ".": "./dist/local-mcp/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ripae-bos/local-mcp.git"
+  },
+  "homepage": "https://github.com/ripae-bos/local-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/ripae-bos/local-mcp/issues"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test \"*/*.test.ts\"",
+    "typecheck": "tsc --noEmit",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "zod": "3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.2",
+    "typescript": "5.9.3"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  }
+}
