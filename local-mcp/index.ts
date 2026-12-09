@@ -40,7 +40,7 @@ const LOCAL_TOOLS = [
       "Show one committed field of a deal to someone outside it. Returns the field's value and salt; with the record bundle, they can check that value against the record without seeing the other committed fields. Needs the deal secret, kept on this machine.",
     inputSchema: {
       type: "object",
-      properties: { dealId: { type: "string" }, path: { type: "string" }, value: { description: "The field's value as both sides recorded it." }, dealSecret: { type: "string" } },
+      properties: { dealId: { type: "string" }, path: { type: "string" }, value: { description: "The field's value as all parties recorded it." }, dealSecret: { type: "string" } },
       required: ["dealId", "path", "value"],
       additionalProperties: false,
     },
@@ -48,7 +48,7 @@ const LOCAL_TOOLS = [
   {
     name: "ripae_local_file_digest",
     description:
-      "Hash a file on this machine for a template's digest field: `sha256:` and the hex SHA-256 of its exact bytes. Hash the final file both sides hold, such as the signed PDF. The file never leaves this machine.",
+      "Hash a file on this machine for a template's digest field: `sha256:` and the hex SHA-256 of its exact bytes. Hash the final file all parties hold, such as the signed PDF. The file never leaves this machine.",
     inputSchema: {
       type: "object",
       properties: { path: { type: "string", description: "The file's absolute path on this machine, or a path starting with ~ for the home folder." } },
@@ -75,7 +75,7 @@ const LOCAL_TOOLS = [
 
 const LOCAL_ARGS = {
   contentMode: { type: "string", enum: ["hybrid", "committed", "full"], description: "This local server only. hybrid (default) keeps amounts, currency, dates and parties in full and sends Ripae a salted commitment for every other field." },
-  dealSecret: { type: "string", description: "This local server only. The secret both companies share to commit fields. Omitted on a proposal, one is made and returned; share it with the other company's agent, never with Ripae." },
+  dealSecret: { type: "string", description: "This local server only. The secret all parties share to commit fields. Omitted on a proposal, one is made and returned; share it with the other company's agent, never with Ripae." },
 };
 
 /** Reads the key file, or makes a new key and writes it readable by this user only. */
@@ -285,7 +285,7 @@ export function createLocalRoom(input: { config: LocalConfig; key: LocalKey; fet
           ...(result.data as Record<string, unknown>),
           dealSecret: secret,
           committed: profile ? commitmentsIn(content, profile) : [],
-          note: "Share dealSecret with the other company's agent so it can confirm the committed fields. Never send it to Ripae.",
+          note: "Share dealSecret with the other companies' agents so they can confirm the committed fields. Never send it to Ripae.",
         },
       };
     }
