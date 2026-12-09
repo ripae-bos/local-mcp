@@ -41,7 +41,7 @@ Needs Node 20 or later. Licensed Apache-2.0; see [LICENSE](LICENSE).
 
 This is the source of `@ripae/local-mcp` exactly as it is published to npm: every file the package runs, and the tests that check them. It is copied from Ripae's main repository on each change, so a pull request here is read but not merged directly; open an issue, or send the change and it will be made at the source.
 
-Each version is built and published from this repository by GitHub Actions, with npm provenance. To check that the package you installed was built from a commit here:
+Each version is built from this repository by GitHub Actions, with npm provenance, and staged on npm until a maintainer approves it with two-factor authentication. To check that the package you installed was built from a commit here:
 
 ```sh
 npm audit signatures

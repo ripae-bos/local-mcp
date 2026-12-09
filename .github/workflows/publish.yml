@@ -21,4 +21,5 @@ jobs:
       - run: npm test
       - name: The release tag names the version in package.json
         run: test "v$(node -p "require('./package.json').version")" = "${{ github.event.release.tag_name }}"
-      - run: npm publish --provenance --access public
+      # The trusted publisher allows staging only: the version waits on npm until a maintainer approves it with 2FA.
+      - run: npm stage publish --provenance --access public
