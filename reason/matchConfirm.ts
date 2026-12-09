@@ -62,14 +62,17 @@ export interface MatchProfile {
   fields: FieldRule[];
   label?: string;
   description?: string;
-  sides?: { side_a: string; side_b: string };
+  /** The roles a deal type names. A third side makes the deal three-sided. */
+  sides?: { side_a: string; side_b: string; side_c?: string };
 }
 
 export interface ConfirmClaim {
   id: string;
   party: string;
   counterparty: string;
-  role: "side_a" | "side_b";
+  /** Every other company in a three-sided deal. Absent in a two-sided one. */
+  others?: string[];
+  role: "side_a" | "side_b" | "side_c";
   contentMode: "full" | "committed";
   content: Record<string, unknown>;
   contentHash: string;
@@ -81,6 +84,8 @@ export interface FieldDiff {
   path: string;
   valueA: unknown;
   valueB: unknown;
+  /** In a three-sided deal, the two sides this difference is between. */
+  sides?: [string, string];
   rule: string;
   reason: "missing" | "differs" | "out_of_tolerance";
 }
@@ -89,16 +94,20 @@ export interface PassedField {
   path: string;
   valueA: unknown;
   valueB: unknown;
+  /** The third side's value, in a three-sided deal. */
+  valueC?: unknown;
 }
 
 export type ConfirmFold =
   | { state: "none"; late: false; diffs: [] }
-  | { state: "awaiting_counterparty" | "unconfirmed"; late: boolean; claim: ConfirmClaim; diffs: [] }
+  | { state: "awaiting_counterparty" | "unconfirmed"; late: boolean; claim: ConfirmClaim; claims: ConfirmClaim[]; diffs: [] }
   | {
       state: "agreed" | "break" | "unconfirmed_with_break";
       late: boolean;
       claimA: ConfirmClaim;
       claimB: ConfirmClaim;
+      /** Present in a three-sided deal. */
+      claimC?: ConfirmClaim;
       diffs: FieldDiff[];
       passed: PassedField[];
       projectionHash: string;
@@ -113,23 +122,26 @@ export function foldConfirm(claims: readonly ConfirmClaim[], profile: MatchProfi
   if (current.length === 0) {
     return { state: "none", late: false, diffs: [] };
   }
-  if (current.length === 1) {
+  const expected = profile.sides?.side_c ? 3 : 2;
+  if (current.length < expected) {
     const claim = current[0] as ConfirmClaim;
-    return { state: windowApplies ? "unconfirmed" : "awaiting_counterparty", late, claim, diffs: [] };
+    return { state: windowApplies ? "unconfirmed" : "awaiting_counterparty", late, claim, claims: current, diffs: [] };
   }
   const claimA = current.find((claim) => claim.role === "side_a") ?? current[0];
-  const claimB = current.find((claim) => claim !== claimA) ?? current[1];
-  if (!claimA || !claimB) {
+  const claimB = current.find((claim) => claim.role === "side_b") ?? current.find((claim) => claim !== claimA) ?? current[1];
+  const claimC = expected === 3 ? (current.find((claim) => claim.role === "side_c") ?? current.find((claim) => claim !== claimA && claim !== claimB)) : undefined;
+  if (!claimA || !claimB || (expected === 3 && !claimC)) {
     return { state: "none", late: false, diffs: [] };
   }
-  const compared = compareClaims(claimA, claimB, profile);
-  const sharedHash = claimA.contentHash === claimB.contentHash ? claimA.contentHash : null;
+  const compared = claimC ? compareThree(claimA, claimB, claimC, profile) : compareClaims(claimA, claimB, profile);
+  const sharedHash = claimA.contentHash === claimB.contentHash && (!claimC || claimA.contentHash === claimC.contentHash) ? claimA.contentHash : null;
   if (compared.diffs.length === 0) {
     return {
       state: "agreed",
       late,
       claimA,
       claimB,
+      ...(claimC ? { claimC } : {}),
       diffs: [],
       passed: compared.passed,
       projectionHash: projectionHash(profile, compared.passed),
@@ -141,6 +153,7 @@ export function foldConfirm(claims: readonly ConfirmClaim[], profile: MatchProfi
     late,
     claimA,
     claimB,
+    ...(claimC ? { claimC } : {}),
     diffs: compared.diffs,
     passed: compared.passed,
     projectionHash: projectionHash(profile, compared.passed),
@@ -188,6 +201,25 @@ function compareClaims(claimA: ConfirmClaim, claimB: ConfirmClaim, profile: Matc
   return { diffs, passed };
 }
 
+/**
+ * Every pair of the three claims, because a tolerance rule is not transitive: A may match B and B match C while A does
+ * not match C. A field passes when it passes in all three pairs. A difference names the pair it is between.
+ */
+function compareThree(claimA: ConfirmClaim, claimB: ConfirmClaim, claimC: ConfirmClaim, profile: MatchProfile): { diffs: FieldDiff[]; passed: PassedField[] } {
+  const ab = compareClaims(claimA, claimB, profile);
+  const ac = compareClaims(claimA, claimC, profile);
+  const bc = compareClaims(claimB, claimC, profile);
+  const diffs = [
+    ...ab.diffs.map((diff) => ({ ...diff, sides: ["side_a", "side_b"] as [string, string] })),
+    ...ac.diffs.map((diff) => ({ ...diff, sides: ["side_a", "side_c"] as [string, string] })),
+    ...bc.diffs.map((diff) => ({ ...diff, sides: ["side_b", "side_c"] as [string, string] })),
+  ];
+  const inAc = new Set(ac.passed.map((field) => field.path));
+  const inBc = new Map(bc.passed.map((field) => [field.path, field]));
+  const passed = ab.passed.filter((field) => inAc.has(field.path) && inBc.has(field.path)).map((field) => ({ ...field, valueC: inBc.get(field.path)?.valueB }));
+  return { diffs, passed };
+}
+
 function fieldFails(left: unknown, right: unknown, field: FieldRule, committed: boolean): FieldDiff["reason"] | null {
   if (committed || field.comparator === "hash_equal" || isCommitment(left) || isCommitment(right)) {
     return left === right ? null : "differs";
@@ -217,7 +249,7 @@ function projectionHash(profile: MatchProfile, passed: readonly PassedField[]): 
   return contentDigest({
     dealType: profile.dealType,
     version: profile.version,
-    fields: passed.map((field) => ({ path: field.path, valueA: field.valueA, valueB: field.valueB })),
+    fields: passed.map((field) => ({ path: field.path, valueA: field.valueA, valueB: field.valueB, ...(field.valueC === undefined ? {} : { valueC: field.valueC }) })),
   });
 }
 
