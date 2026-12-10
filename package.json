@@ -1,6 +1,6 @@
 {
   "name": "@ripae/local-mcp",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "A local MCP server that holds an agent's signing key, and the ripae CLI for the room API.",
   "license": "Apache-2.0",
   "mcpName": "ai.ripae/local-mcp",

@@ -2,6 +2,9 @@
 
 /** The Ripae CLI. It calls the room API. It does not hold a signing key; ripae-local-mcp does that. */
 
+import { realpathSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
 export const DEFAULT_URL = "https://record.ripae.ai";
 
 export const CLI_HELP = `ripae — call the Ripae room API
@@ -61,7 +64,20 @@ async function print(response: Response): Promise<{ code: number; stdout: string
   return { code: 0, stdout, stderr: "" };
 }
 
-if (process.argv[1] && (process.argv[1].endsWith("/cli.ts") || process.argv[1].endsWith("/cli.js"))) {
+/**
+ * True when this file is the program being run, not an import. npm runs a bin through a link named for the command
+ * (`ripae`), so the link is followed to the file before the two are compared.
+ */
+function isEntry(argument: string | undefined): boolean {
+  if (!argument) return false;
+  try {
+    return realpathSync(argument) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+}
+
+if (isEntry(process.argv[1])) {
   const result = await runCli(process.argv.slice(2), process.env, globalThis.fetch);
   process.stdout.write(result.stdout);
   process.stderr.write(result.stderr);
