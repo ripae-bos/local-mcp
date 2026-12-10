@@ -160,3 +160,14 @@ test("the matcher source does not call a model or the network", () => {
   assert.equal(source.includes("node:http"), false);
   assert.equal(source.includes("ask("), false);
 });
+
+test("a list item marked normalized_text ignores capitals, and every other item field stays exact", () => {
+  const item = (path: string, comparator: "exact" | "normalized_text") => ({ path, required: true, comparator, tolerance: 0 });
+  const lines = (comparator: "exact" | "normalized_text"): MatchProfile => ({ id: "lines", version: "v1", dealType: "lines", fields: [{ path: "line_items", required: true, comparator: "set_equal", tolerance: 0, items: [item("description", comparator), item("sku", "exact")] }] });
+  const claim = (party: string, role: "side_a" | "side_b", position: number, description: string, sku: string): ConfirmClaim => ({ id: party, party, counterparty: "other", role, contentMode: "full", content: { line_items: [{ description, sku }] }, contentHash: party, supersedes: null, position });
+  const state = (profile: MatchProfile, description: string, sku: string) => foldConfirm([claim("a", "side_a", 1, "Steel bolts", "B-1"), claim("b", "side_b", 2, description, sku)], profile, null).state;
+  assert.equal(state(lines("normalized_text"), " steel BOLTS ", "B-1"), "agreed");
+  assert.equal(state(lines("exact"), "steel bolts", "B-1"), "break");
+  assert.equal(state(lines("normalized_text"), "Steel nuts", "B-1"), "break");
+  assert.equal(state(lines("normalized_text"), "Steel bolts", "b-1"), "break");
+});

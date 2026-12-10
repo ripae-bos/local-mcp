@@ -228,7 +228,7 @@ function fieldFails(left: unknown, right: unknown, field: FieldRule, committed: 
     return canonicalJson(left) === canonicalJson(right) ? null : "differs";
   }
   if (field.comparator === "set_equal") {
-    return sortedList(left) === sortedList(right) ? null : "differs";
+    return sortedList(left, field.items) === sortedList(right, field.items) ? null : "differs";
   }
   if (field.comparator === "normalized_text") {
     return normalizeText(left) === normalizeText(right) ? null : "differs";
@@ -272,9 +272,15 @@ function readPath(content: Record<string, unknown>, path: string): { present: bo
   return { present: true, value: current };
 }
 
-function sortedList(value: unknown): string | null {
+/** The elements in a stable order. An item field the template marks `normalized_text` ignores capitals and outer spaces. */
+function sortedList(value: unknown, items: readonly FieldRule[] = []): string | null {
   if (!Array.isArray(value)) return null;
-  return canonicalJson(value.map((entry) => canonicalJson(entry)).sort());
+  const folded = items.filter((item) => item.comparator === "normalized_text").map((item) => item.path);
+  const fold = (entry: unknown): unknown => {
+    if (folded.length === 0 || entry === null || typeof entry !== "object" || Array.isArray(entry)) return entry;
+    return Object.fromEntries(Object.entries(entry).map(([key, held]) => [key, folded.includes(key) && typeof held === "string" ? normalizeText(held) : held]));
+  };
+  return canonicalJson(value.map((entry) => canonicalJson(fold(entry))).sort());
 }
 
 function normalizeText(value: unknown): string | null {
