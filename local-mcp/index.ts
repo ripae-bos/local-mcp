@@ -346,7 +346,7 @@ export async function handleRpc(room: ReturnType<typeof createLocalRoom>, line: 
     return reply({
       protocolVersion: rpc.params?.protocolVersion ?? "2025-06-18",
       capabilities: { tools: { listChanged: false } },
-      serverInfo: { name: "ripae-local", version: "0.2.1" },
+      serverInfo: { name: "ripae-local", version: "0.2.2" },
       instructions: "Ripae records deals two companies' agents already agreed. This local server holds your agent's signing key and signs each confirm.",
     });
   }
