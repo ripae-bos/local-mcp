@@ -6,7 +6,7 @@ import path from "node:path";
 // Each import names the one file it needs, so the published package carries only what the signer runs.
 import { canonicalJson, contentDigest, sha256 } from "../contracts/canonical.ts";
 import { CreditMandateSchema, CreditMandateTermsSchema, verifyOffer } from "../contracts/credit.ts";
-import { commitContent, commitmentsIn, committedPaths, fieldSalt, hybridPaths, type ContentMode } from "../reason/commitments.ts";
+import { commitContent, commitmentsIn, committedPaths, fieldSalt, hybridPaths, RECORD_SALT, type ContentMode } from "../reason/commitments.ts";
 import { checkFit } from "../reason/creditFit.ts";
 import type { MatchProfile } from "../reason/matchConfirm.ts";
 
@@ -253,6 +253,8 @@ export function createLocalRoom(input: { config: LocalConfig; key: LocalKey; fet
         return { ok: false, error: `content_required: this draft hides ${committed.join(", ")}. Pass the content you agreed to, with the dealSecret the other company shared, so those fields are checked before signing.` };
       }
       let content = (forward.content as Record<string, unknown> | undefined) ?? found.draft.content;
+      // The draft's record salt goes into your own version before it is signed.
+      if (forward.content !== undefined && found.draft.content[RECORD_SALT] !== undefined) content = { ...content, [RECORD_SALT]: found.draft.content[RECORD_SALT] };
       if (forward.content !== undefined && committed.length > 0) {
         const secret = typeof dealSecret === "string" ? dealSecret : (await readSecrets(config.secretsFile))[dealId];
         if (!secret) return { ok: false, error: "deal_secret_required: this draft has committed fields. Pass the dealSecret the other company shared." };
@@ -275,6 +277,10 @@ export function createLocalRoom(input: { config: LocalConfig; key: LocalKey; fet
         secret = typeof dealSecret === "string" ? dealSecret : randomBytes(32).toString("hex");
         content = commitContent({ profile, dealId, dealSecret: secret, content, paths: mode === "committed" ? committedPaths(profile) : hybridPaths(profile) });
         await saveSecret(config.secretsFile, dealId, secret);
+      }
+      // With no committed field to salt it, a signed proposal carries its own record salt.
+      if (forward.confirm !== false && content[RECORD_SALT] === undefined && !JSON.stringify(content).includes('"commit:sha256:')) {
+        content = { ...content, [RECORD_SALT]: randomBytes(32).toString("hex") };
       }
       const result = await remote(name, { ...forward, dealId, content, agentId: forward.agentId ?? config.agentId ?? undefined, ...(forward.confirm === false ? {} : signed(dealId, content)) });
       if (!result.ok || secret === null) return result;

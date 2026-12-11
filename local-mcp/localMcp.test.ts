@@ -51,7 +51,9 @@ test("a confirm is signed locally over the draft, and finishing signup saves the
   await room.call("ripae_propose_record", { dealType: "purchase_order", counterparty: "globex-com", content: draft, confirmBy: "2030-01-01T00:00:00.000Z", contentMode: "full" });
   const proposal = sent.at(-1)?.body ?? {};
   assert.match(String(proposal.dealId), /^deal-[0-9a-f]{20}$/);
-  assert.equal(holds(key.publicKey, claimToSign({ dealId: String(proposal.dealId), party: "acme-com", content: draft }), String(proposal.signature)), true);
+  const salted = proposal.content as Record<string, unknown>;
+  assert.match(String(salted.record_salt), /^[0-9a-f]{64}$/, "a signed proposal in full carries its own record salt");
+  assert.equal(holds(key.publicKey, claimToSign({ dealId: String(proposal.dealId), party: "acme-com", content: salted }), String(proposal.signature)), true);
   const listed = JSON.parse((await handleRpc(room, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }))) ?? "{}") as { result: { tools: Array<{ name: string }> } };
   assert.deepEqual(listed.result.tools.map((tool) => tool.name), ["ripae_local_public_key", "ripae_local_disclose", "ripae_local_file_digest", "ripae_local_check_fit", "ripae_confirm_record"]);
   assert.equal(await handleRpc(room, JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })), null);

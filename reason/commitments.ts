@@ -10,18 +10,24 @@ export const HYBRID_FULL_FORMS: readonly ConfirmForm[] = ["money", "currency", "
 
 export type ContentMode = "full" | "hybrid" | "committed";
 
+/**
+ * The content field that keeps a record's public fingerprints from being guessed. It is random, it is matched like any
+ * other field, and only the companies in the deal see it.
+ */
+export const RECORD_SALT = "record_salt";
+
 export function isCommitment(value: unknown): value is string {
   return typeof value === "string" && COMMITMENT.test(value);
 }
 
 /** The paths a hybrid draft commits. A list field is committed whole. */
 export function hybridPaths(profile: MatchProfile): string[] {
-  return profile.fields.filter((field) => field.items !== undefined || field.list === true || field.form === undefined || !HYBRID_FULL_FORMS.includes(field.form)).map((field) => field.path);
+  return profile.fields.filter((field) => field.path !== RECORD_SALT && (field.items !== undefined || field.list === true || field.form === undefined || !HYBRID_FULL_FORMS.includes(field.form))).map((field) => field.path);
 }
 
 /** Every path a fully committed draft commits. Party ids stay in full, because Ripae routes the deal by them. */
 export function committedPaths(profile: MatchProfile): string[] {
-  return profile.fields.filter((field) => field.form !== "party").map((field) => field.path);
+  return profile.fields.filter((field) => field.form !== "party" && field.path !== RECORD_SALT).map((field) => field.path);
 }
 
 /**
