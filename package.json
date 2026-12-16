@@ -1,6 +1,6 @@
 {
   "name": "@ripae/local-mcp",
-  "version": "0.2.2",
+  "version": "0.2.3",
   "description": "A local MCP server that holds an agent's signing key, and the ripae CLI for the room API.",
   "license": "Apache-2.0",
   "mcpName": "ai.ripae/local-mcp",
@@ -36,7 +36,7 @@
     "prepublishOnly": "npm run build"
   },
   "dependencies": {
-    "zod": "3.25.76"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@types/node": "24.19.2",
