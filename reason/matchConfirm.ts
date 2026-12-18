@@ -20,6 +20,9 @@ export interface FieldRule {
   list?: boolean;
 }
 
+/** The longest a free-text field may be. Every proposal is kept on the ledger for good, and in memory. */
+export const TEXT_MAX_LENGTH = 10_000;
+
 /** One written form per value, so the same meaning signs the same bytes. */
 export function inForm(value: unknown, form: ConfirmForm): boolean {
   if (typeof value !== "string") return false;
@@ -30,7 +33,7 @@ export function inForm(value: unknown, form: ConfirmForm): boolean {
   if (form === "decimal") return /^(0|[1-9]\d*)(\.\d*[1-9])?$/.test(value);
   if (form === "digest") return /^sha256:[0-9a-f]{64}$/.test(value);
   if (form === "party") return /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(value) && value.length <= 63;
-  return value.length > 0 && value === value.normalize("NFC").trim();
+  return value.length > 0 && value.length <= TEXT_MAX_LENGTH && value === value.normalize("NFC").trim();
 }
 
 export function isListField(field: FieldRule): boolean {

@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { contentDigest } from "../contracts/canonical.ts";
-import { commitmentMatches, foldConfirm, type ConfirmClaim, type MatchProfile } from "./matchConfirm.ts";
+import { commitmentMatches, foldConfirm, inForm, TEXT_MAX_LENGTH, type ConfirmClaim, type MatchProfile } from "./matchConfirm.ts";
 
 const profile: MatchProfile = {
   id: "payment",
@@ -170,4 +170,13 @@ test("a list item marked normalized_text ignores capitals, and every other item 
   assert.equal(state(lines("exact"), "steel bolts", "B-1"), "break");
   assert.equal(state(lines("normalized_text"), "Steel nuts", "B-1"), "break");
   assert.equal(state(lines("normalized_text"), "Steel bolts", "b-1"), "break");
+});
+
+test("a free-text value may be up to the limit and no longer, since every proposal is kept for good", () => {
+  assert.equal(inForm("a".repeat(TEXT_MAX_LENGTH), "text"), true);
+  assert.equal(inForm("a".repeat(TEXT_MAX_LENGTH + 1), "text"), false);
+  assert.equal(inForm("a".repeat(900_000), "text"), false);
+  assert.equal(inForm("", "text"), false);
+  assert.equal(inForm(" padded ", "text"), false);
+  assert.equal(inForm("Acme Inc.", "text"), true);
 });
