@@ -46,6 +46,21 @@ export function ed25519Holds(publicKey: string, message: string, signature: stri
 /** The signature algorithms a verifier knows. A new one is added here and in `algorithmHolds`, and nowhere else. */
 export const SIGNATURE_ALGORITHMS = ["ed25519"] as const;
 
+export type SignatureAlgorithm = (typeof SIGNATURE_ALGORITHMS)[number];
+
+export function isSignatureAlgorithm(value: unknown): value is SignatureAlgorithm {
+  return typeof value === "string" && (SIGNATURE_ALGORITHMS as readonly string[]).includes(value);
+}
+
+/**
+ * True when `publicKey` (base64) has the shape the algorithm gives its keys. A key's length belongs to its algorithm, so a new
+ * algorithm adds its own case here and the callers that take a key do not change.
+ */
+export function publicKeyShapeHolds(algorithm: SignatureAlgorithm, publicKey: string): boolean {
+  if (algorithm === "ed25519") return /^[A-Za-z0-9+/]{43}=$/.test(publicKey) && Buffer.from(publicKey, "base64").length === 32;
+  return false;
+}
+
 /**
  * True when `signature` holds under the algorithm it names. Every signature made before the field existed is Ed25519, so a
  * signature that names none is checked as Ed25519. One that names an algorithm this verifier does not know fails closed.
