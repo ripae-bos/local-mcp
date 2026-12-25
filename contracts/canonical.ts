@@ -43,8 +43,26 @@ export function ed25519Holds(publicKey: string, message: string, signature: stri
   }
 }
 
+/** ML-DSA-87 (FIPS 204, security category 5): a 2592-byte public key and a 4627-byte signature, with an empty context string. */
+export const ML_DSA_87_PUBLIC_KEY_BYTES = 2592;
+const ML_DSA_87_SPKI_PREFIX = Buffer.from("30820a32300b060960864801650304031303820a2100", "hex");
+
+/**
+ * True when `signature` (base64) is a valid ML-DSA-87 signature by the raw 2592-byte `publicKey` (base64) over `message`.
+ * A runtime without ML-DSA cannot check one, so it answers false: a signature it cannot check does not hold.
+ */
+export function mlDsa87Holds(publicKey: string, message: string, signature: string): boolean {
+  const raw = Buffer.from(publicKey, "base64");
+  if (raw.length !== ML_DSA_87_PUBLIC_KEY_BYTES) return false;
+  try {
+    return verify(null, Buffer.from(message, "utf8"), createPublicKey({ key: Buffer.concat([ML_DSA_87_SPKI_PREFIX, raw]), format: "der", type: "spki" }), Buffer.from(signature, "base64"));
+  } catch {
+    return false;
+  }
+}
+
 /** The signature algorithms a verifier knows. A new one is added here and in `algorithmHolds`, and nowhere else. */
-export const SIGNATURE_ALGORITHMS = ["ed25519"] as const;
+export const SIGNATURE_ALGORITHMS = ["ed25519", "ml-dsa-87"] as const;
 
 export type SignatureAlgorithm = (typeof SIGNATURE_ALGORITHMS)[number];
 
@@ -58,6 +76,7 @@ export function isSignatureAlgorithm(value: unknown): value is SignatureAlgorith
  */
 export function publicKeyShapeHolds(algorithm: SignatureAlgorithm, publicKey: string): boolean {
   if (algorithm === "ed25519") return /^[A-Za-z0-9+/]{43}=$/.test(publicKey) && Buffer.from(publicKey, "base64").length === 32;
+  if (algorithm === "ml-dsa-87") return Buffer.from(publicKey, "base64").length === ML_DSA_87_PUBLIC_KEY_BYTES && Buffer.from(publicKey, "base64").toString("base64") === publicKey;
   return false;
 }
 
@@ -68,5 +87,6 @@ export function publicKeyShapeHolds(algorithm: SignatureAlgorithm, publicKey: st
 export function algorithmHolds(algorithm: unknown, publicKey: string, message: string, signature: string): boolean {
   const named = algorithm === undefined ? "ed25519" : algorithm;
   if (named === "ed25519") return ed25519Holds(publicKey, message, signature);
+  if (named === "ml-dsa-87") return mlDsa87Holds(publicKey, message, signature);
   return false;
 }
