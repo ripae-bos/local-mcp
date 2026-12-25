@@ -42,3 +42,16 @@ export function ed25519Holds(publicKey: string, message: string, signature: stri
     return false;
   }
 }
+
+/** The signature algorithms a verifier knows. A new one is added here and in `algorithmHolds`, and nowhere else. */
+export const SIGNATURE_ALGORITHMS = ["ed25519"] as const;
+
+/**
+ * True when `signature` holds under the algorithm it names. Every signature made before the field existed is Ed25519, so a
+ * signature that names none is checked as Ed25519. One that names an algorithm this verifier does not know fails closed.
+ */
+export function algorithmHolds(algorithm: unknown, publicKey: string, message: string, signature: string): boolean {
+  const named = algorithm === undefined ? "ed25519" : algorithm;
+  if (named === "ed25519") return ed25519Holds(publicKey, message, signature);
+  return false;
+}
