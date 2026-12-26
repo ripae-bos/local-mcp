@@ -12,7 +12,11 @@ import type { MatchProfile } from "../reason/matchConfirm.ts";
 
 export const PACKAGE_NAME = "@ripae/local-mcp" as const;
 
+export type LocalKeyAlgorithm = "ed25519" | "ml-dsa-87";
+
 export interface LocalKey {
+  /** What the key signs with. A key file written before the field existed holds an Ed25519 key. */
+  algorithm: LocalKeyAlgorithm;
   publicKey: string;
   keyId: string;
   sign(message: string): string;
@@ -24,6 +28,8 @@ export interface LocalConfig {
   party: string | null;
   agentId: string | null;
   keyFile: string;
+  /** The algorithm for a key made when there is no key file yet. An existing key file keeps its own. */
+  keyAlgorithm?: LocalKeyAlgorithm;
   configFile: string;
   secretsFile: string;
 }
@@ -31,7 +37,7 @@ export interface LocalConfig {
 const LOCAL_TOOLS = [
   {
     name: "ripae_local_public_key",
-    description: "Show this agent's Ed25519 public key and key id. Give the public key to ripae_start when you choose agent_signed, or register it with ripae_register_agent_key.",
+    description: "Show this agent's public key, its algorithm and key id. Give the public key to ripae_start when you choose agent_signed (Ed25519 keys only), or register it with ripae_register_agent_key, passing the algorithm.",
     inputSchema: { type: "object", properties: {}, additionalProperties: false },
   },
   {
@@ -78,26 +84,35 @@ const LOCAL_ARGS = {
   dealSecret: { type: "string", description: "This local server only. The secret all parties share to commit fields. Omitted on a proposal, one is made and returned; share it with the other company's agent, never with Ripae." },
 };
 
+/** PKCS#8 for an ML-DSA-87 private key held as its 32-byte seed, and the SPKI prefix before its 2592-byte public key. */
+const ML_DSA_SPKI_PREFIX_BYTES = 22;
+const ML_DSA_PUBLIC_KEY_BYTES = 2592;
+
 /** Reads the key file, or makes a new key and writes it readable by this user only. */
-export async function loadOrCreateKey(file: string): Promise<LocalKey> {
-  let stored: { privateKey: string; publicKey: string } | null = null;
+export async function loadOrCreateKey(file: string, algorithm: LocalKeyAlgorithm = "ed25519"): Promise<LocalKey> {
+  let stored: { privateKey: string; publicKey: string; algorithm?: string } | null = null;
   try {
-    stored = JSON.parse(await readFile(file, "utf8")) as { privateKey: string; publicKey: string };
+    stored = JSON.parse(await readFile(file, "utf8")) as { privateKey: string; publicKey: string; algorithm?: string };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
   }
   if (!stored) {
-    const pair = generateKeyPairSync("ed25519");
-    const raw = pair.publicKey.export({ format: "der", type: "spki" }).subarray(-32);
-    stored = { privateKey: pair.privateKey.export({ format: "der", type: "pkcs8" }).toString("base64"), publicKey: raw.toString("base64") };
+    // ML-DSA-87 needs Node 24.6 or newer. This package runs on older Node for Ed25519, so it is asked for by name and fails plainly.
+    const pair = generateKeyPairSync(algorithm === "ml-dsa-87" ? ("ml-dsa-87" as "ed25519") : "ed25519");
+    const spki = pair.publicKey.export({ format: "der", type: "spki" });
+    const raw = algorithm === "ml-dsa-87" ? spki.subarray(ML_DSA_SPKI_PREFIX_BYTES) : spki.subarray(-32);
+    stored = { privateKey: pair.privateKey.export({ format: "der", type: "pkcs8" }).toString("base64"), publicKey: raw.toString("base64"), algorithm };
     await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
-    await writeFile(file, `${JSON.stringify({ ...stored, algorithm: "ed25519" }, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+    await writeFile(file, `${JSON.stringify(stored, null, 2)}\n`, { mode: 0o600, flag: "wx" });
   }
   await chmod(file, 0o600);
+  const named = stored.algorithm ?? "ed25519";
+  if (named !== "ed25519" && named !== "ml-dsa-87") throw new Error(`${file} holds a key of an algorithm this server does not know: ${named}`);
   const privateKey = createPrivateKey({ key: Buffer.from(stored.privateKey, "base64"), format: "der", type: "pkcs8" });
-  const derived = createPublicKey(privateKey).export({ format: "der", type: "spki" }).subarray(-32).toString("base64");
-  if (derived !== stored.publicKey) throw new Error(`${file} holds a public key that does not match its private key`);
-  return { publicKey: stored.publicKey, keyId: sha256(stored.publicKey), sign: (message) => sign(null, Buffer.from(message, "utf8"), privateKey).toString("base64") };
+  const spki = createPublicKey(privateKey).export({ format: "der", type: "spki" });
+  const derived = (named === "ml-dsa-87" ? spki.subarray(ML_DSA_SPKI_PREFIX_BYTES) : spki.subarray(-32)).toString("base64");
+  if (derived !== stored.publicKey || (named === "ml-dsa-87" && Buffer.from(derived, "base64").length !== ML_DSA_PUBLIC_KEY_BYTES)) throw new Error(`${file} holds a public key that does not match its private key`);
+  return { algorithm: named, publicKey: stored.publicKey, keyId: sha256(stored.publicKey), sign: (message) => sign(null, Buffer.from(message, "utf8"), privateKey).toString("base64") };
 }
 
 export async function configFromEnvironment(env: Record<string, string | undefined>): Promise<LocalConfig> {
@@ -120,6 +135,7 @@ export async function configFromEnvironment(env: Record<string, string | undefin
     party: env.RIPAE_PARTY ?? saved.party ?? null,
     agentId: env.RIPAE_AGENT_ID ?? saved.agentId ?? null,
     keyFile: env.RIPAE_KEY_FILE ?? path.join(home, "agent-key.json"),
+    keyAlgorithm: env.RIPAE_KEY_ALGORITHM === "ml-dsa-87" ? "ml-dsa-87" : "ed25519",
     configFile,
     secretsFile: path.join(home, "deal-secrets.json"),
   };
@@ -212,7 +228,7 @@ export function createLocalRoom(input: { config: LocalConfig; key: LocalKey; fet
   }
 
   async function call(name: string, args: Record<string, unknown>): Promise<{ ok: boolean; data?: unknown; error?: string }> {
-    if (name === "ripae_local_public_key") return { ok: true, data: { publicKey: input.key.publicKey, keyId: input.key.keyId, party: config.party, agentId: config.agentId } };
+    if (name === "ripae_local_public_key") return { ok: true, data: { algorithm: input.key.algorithm, publicKey: input.key.publicKey, keyId: input.key.keyId, party: config.party, agentId: config.agentId } };
     if (name === "ripae_local_check_fit") return checkFitLocally(args);
     if (name === "ripae_local_file_digest") return fileDigest(args.path);
     if (name === "ripae_local_disclose") {

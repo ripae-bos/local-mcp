@@ -3,10 +3,10 @@ import { createInterface } from "node:readline";
 import { configFromEnvironment, createLocalRoom, handleRpc, loadOrCreateKey } from "./index.ts";
 
 const config = await configFromEnvironment(process.env);
-const key = await loadOrCreateKey(config.keyFile);
+const key = await loadOrCreateKey(config.keyFile, config.keyAlgorithm);
 
 if (process.argv[2] === "key") {
-  process.stdout.write(`${JSON.stringify({ publicKey: key.publicKey, keyId: key.keyId, keyFile: config.keyFile }, null, 2)}\n`);
+  process.stdout.write(`${JSON.stringify({ algorithm: key.algorithm, publicKey: key.publicKey, keyId: key.keyId, keyFile: config.keyFile }, null, 2)}\n`);
   process.exit(0);
 }
 

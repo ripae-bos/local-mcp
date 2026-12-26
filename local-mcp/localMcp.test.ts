@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { createPublicKey, verify } from "node:crypto";
+import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import { mkdtemp, readFile, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { canonicalJson, contentDigest, sha256 } from "../contracts/canonical.ts";
+import { algorithmHolds, canonicalJson, contentDigest, sha256 } from "../contracts/canonical.ts";
 import { disclosureHolds } from "../reason/commitments.ts";
 import type { FieldRule } from "../reason/matchConfirm.ts";
 import { claimToSign, configFromEnvironment, createLocalRoom, handleRpc, loadOrCreateKey, type LocalConfig } from "./index.ts";
@@ -202,4 +202,46 @@ test("a file's digest is the SHA-256 of its exact bytes, made here, and nothing 
   assert.equal((await room.call("ripae_local_file_digest", { path: "signed.pdf" })).error, "absolute_path_required");
   assert.equal((await room.call("ripae_local_file_digest", { path: dir })).error, "not_a_file");
   assert.equal(calls, 0);
+});
+
+// This package runs on Node 20, which has no ML-DSA. The test runs where it does and is skipped where it does not.
+const mlDsaAvailable = (() => {
+  try {
+    generateKeyPairSync("ml-dsa-87" as "ed25519");
+    return true;
+  } catch {
+    return false;
+  }
+})();
+
+test("an ML-DSA-87 key is made when asked for, read back as it was, and signs what the server checks", { skip: !mlDsaAvailable }, async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "ripae-local-"));
+  const file = path.join(dir, "agent-key.json");
+  const first = await loadOrCreateKey(file, "ml-dsa-87");
+  assert.equal(first.algorithm, "ml-dsa-87");
+  assert.equal(Buffer.from(first.publicKey, "base64").length, 2592);
+  assert.equal(JSON.parse(await readFile(file, "utf8")).algorithm, "ml-dsa-87");
+  // A key file keeps its own algorithm, whatever is asked for later.
+  const again = await loadOrCreateKey(file, "ed25519");
+  assert.equal(again.algorithm, "ml-dsa-87");
+  assert.equal(again.publicKey, first.publicKey);
+  assert.equal(again.keyId, sha256(first.publicKey));
+  assert.equal(algorithmHolds("ml-dsa-87", first.publicKey, "hello", again.sign("hello")), true);
+  assert.equal(algorithmHolds("ml-dsa-87", first.publicKey, "hello!", again.sign("hello")), false);
+  const room = createLocalRoom({ config: { url: "https://ripae.example", token: null, party: null, agentId: null, keyFile: file, configFile: path.join(dir, "config.json"), secretsFile: path.join(dir, "s.json") }, key: again });
+  const reply = await handleRpc(room, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "ripae_local_public_key", arguments: {} } }));
+  assert.equal(reply?.includes('\\"algorithm\\":\\"ml-dsa-87\\"'), true);
+});
+
+test("a key file with no algorithm is Ed25519, and one with an unknown algorithm is refused", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "ripae-local-"));
+  const file = path.join(dir, "agent-key.json");
+  const made = await loadOrCreateKey(file);
+  const stored = JSON.parse(await readFile(file, "utf8"));
+  delete stored.algorithm;
+  await writeFile(file, JSON.stringify(stored));
+  assert.equal((await loadOrCreateKey(file)).algorithm, "ed25519");
+  await writeFile(file, JSON.stringify({ ...stored, algorithm: "falcon-1024" }));
+  await assert.rejects(() => loadOrCreateKey(file), /does not know/);
+  assert.equal(made.algorithm, "ed25519");
 });

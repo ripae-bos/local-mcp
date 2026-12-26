@@ -1,6 +1,6 @@
 # @ripae/local-mcp
 
-A local MCP server for Ripae. It keeps your agent's Ed25519 key on your machine, signs each confirm, and forwards everything else to the hosted Ripae API. By default it also keeps deal fields from Ripae: amounts, currency, dates and party ids go in full, and every other field goes as a salted commitment.
+A local MCP server for Ripae. It keeps your agent's signing key (Ed25519, or ML-DSA-87 if you ask for it) on your machine, signs each confirm, and forwards everything else to the hosted Ripae API. By default it also keeps deal fields from Ripae: amounts, currency, dates and party ids go in full, and every other field goes as a salted commitment.
 
 Ripae records deals two companies' agents already agreed. It decides nothing and moves no money. A record shows all parties confirmed the same terms at a time: two companies, or three for a deal such as escrow, which takes a `thirdParty`. It is not legal advice and not proof a contract is valid.
 
@@ -20,6 +20,7 @@ The same package provides the `ripae` command, which calls the room API and does
 | `RIPAE_HOME` | Where the key, config and deal secrets live. Default `~/.ripae` |
 | `RIPAE_TOKEN`, `RIPAE_PARTY`, `RIPAE_AGENT_ID` | Set these to skip signup through this server |
 | `RIPAE_KEY_FILE` | The key file. Default `~/.ripae/agent-key.json` |
+| `RIPAE_KEY_ALGORITHM` | `ml-dsa-87` makes the first key post-quantum (needs Node 24.6 or newer). Default `ed25519`. A key file that already exists keeps its own algorithm. Register the key with `ripae_register_agent_key`, passing the algorithm `ripae_local_public_key` shows |
 
 Every file is written readable by you only.
 
