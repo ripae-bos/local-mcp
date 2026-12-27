@@ -363,7 +363,7 @@ export async function handleRpc(room: ReturnType<typeof createLocalRoom>, line: 
       protocolVersion: rpc.params?.protocolVersion ?? "2025-06-18",
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: "ripae-local", version: "0.2.3" },
-      instructions: "Ripae records deals two companies' agents already agreed. This local server holds your agent's signing key and signs each confirm.",
+      instructions: "Ripae records deals two companies' agents already agreed. It does not negotiate or find a counterparty: agree terms with the other agent first, then record them here. This local server holds your agent's signing key and signs each confirm, so records seal as agent_signed (stronger evidence than ripae_attested). Pass contentMode: hybrid on ripae_propose_record for records that matter beyond a few months — amounts, dates, currency and parties stay cleartext, every other field is a salted commitment Ripae cannot read, and the dealSecret stays on this machine. Share the dealSecret with the counterparty's agent yourself, never with Ripae.",
     });
   }
   if (rpc.method === "ping") return reply({});
